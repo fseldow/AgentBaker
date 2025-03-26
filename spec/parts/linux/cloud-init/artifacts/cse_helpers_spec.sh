@@ -190,7 +190,7 @@ Describe 'cse_helpers.sh'
             local tenant_id="mytenantID"
             When run oras_login_with_kubelet_identity $acr_url $client_id $tenant_id
             The status should be failure
-            The stdout should include "failed to retrieve access token"
+            The stdout should include "failed to retrieve kubelet identity token"
         End  
         It 'should fail if refresh token is an error'
             retrycmd_can_oras_ls_acr() {
