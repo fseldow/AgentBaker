@@ -536,7 +536,7 @@ installToolFromBootstrapProfileRegistry() {
     local download_root="/tmp/kubernetes/downloads" # /opt folder will return permission error
 
     version_tag="${version}"
-    if [[ "${version}" != v* ]]; then
+    if [ "${version}" != "v*" ]; then
         version_tag="v${version_tag}"
     fi
     version_tag="${version_tag/\~/-}"
