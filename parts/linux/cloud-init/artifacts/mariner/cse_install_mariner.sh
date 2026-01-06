@@ -232,19 +232,11 @@ EOF
 
     # Update DNF cache for the new repository
     echo "Updating DNF cache for local repository"
-    dnf makecache --disablerepo='*' --enablerepo="${repo_name}" || {
-        echo "Failed to update DNF cache for local repository"
-        rm -f "${repo_file}"
-        return 1
-    }
+    logs_to_events "AKS.CSE.configureKubeletAndKubectl.debug.dnfmakecache.$repo_name" "dnf makecache --disablerepo='*' --enablerepo=${repo_name}"
 
     # Install the package from the local repository
     echo "Installing ${tool_name} from local repository"
-    if ! dnf_install 30 1 600 ${tool_name} --disablerepo='*' --enablerepo="${repo_name}"; then
-        echo "Failed to install ${tool_name} from local repository"
-        rm -f "${repo_file}"
-        return 1
-    fi
+    logs_to_events "AKS.CSE.configureKubeletAndKubectl.debug.dnfinstall.$repo_name" "dnf_install 30 1 600 ${tool_name} --disablerepo='*' --enablerepo=${repo_name}"
 
     # Clean up the temporary repo file
     rm -f "${repo_file}"
