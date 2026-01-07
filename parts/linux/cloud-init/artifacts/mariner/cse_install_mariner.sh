@@ -233,7 +233,7 @@ EOF
     # Update DNF cache for the new repository
     echo "Updating DNF cache for local repository"
     echo "debug [$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Start: make cache for ${repo_name}"
-    dnf makecache --disablerepo='*' --enablerepo="${repo_name}"
+    dnf -d 10 makecache --disablerepo='*' --enablerepo="${repo_name}"
 
     echo "debug [$(date -u +'%Y-%m-%dT%H:%M:%SZ')] Complete: make cache for ${repo_name}"
 
