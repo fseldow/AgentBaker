@@ -321,6 +321,138 @@ Describe "Invoke-OrasLogin" {
     Assert-MockCalled -CommandName 'Assert-RefreshToken' -Times 1 -ParameterFilter { $RefreshToken -eq 'refresh-token' }
   }
 
+  It "should succeed with ACR endpoint on first try" {
+    Mock Assert-AnonymousAcrAccess -MockWith { 1 }
+    $script:retryCallUrls = @()
+    $script:RetryCommandMock = {
+      param($Command, $Args, $Retries, $RetryDelaySeconds)
+      $requestUri = [string]$Args['Uri']
+      $script:retryCallUrls += $requestUri
+      if ($requestUri -like "*metadata/identity/oauth2/token*") {
+        return [pscustomobject]@{ access_token = "acr-token" }
+      }
+      if ($requestUri -like "*/oauth2/exchange") {
+        return [pscustomobject]@{ refresh_token = "refresh-token" }
+      }
+      throw "unexpected Retry-Command Uri: $requestUri"
+    }
+    Mock Assert-RefreshToken -MockWith { 0 }
+
+    $global:OrasPath = {
+      $null = $input
+      $null = $args
+      $global:LASTEXITCODE = 0
+      return "login ok"
+    }
+
+    { Invoke-OrasLogin -Acr_Url "contoso.azurecr.io" -ClientID "client-id" -TenantID "tenant-id" } | Should -Not -Throw
+    # Should have used ACR endpoint (containerregistry.azure.net), not ARM
+    $script:retryCallUrls[0] | Should -BeLike "*containerregistry.azure.net*"
+  }
+
+  It "should fallback to ARM endpoint when ACR endpoint fails access token" {
+    Mock Assert-AnonymousAcrAccess -MockWith { 1 }
+    $script:callCount = 0
+    $script:RetryCommandMock = {
+      param($Command, $Args, $Retries, $RetryDelaySeconds)
+      $requestUri = [string]$Args['Uri']
+      if ($requestUri -like "*metadata/identity/oauth2/token*") {
+        $script:callCount++
+        if ($script:callCount -eq 1) {
+          # ACR endpoint fails
+          throw "IMDS error for ACR endpoint"
+        }
+        # ARM endpoint succeeds
+        return [pscustomobject]@{ access_token = "arm-token" }
+      }
+      if ($requestUri -like "*/oauth2/exchange") {
+        return [pscustomobject]@{ refresh_token = "refresh-token" }
+      }
+      throw "unexpected Retry-Command Uri: $requestUri"
+    }
+    Mock Assert-RefreshToken -MockWith { 0 }
+
+    $global:OrasPath = {
+      $null = $input
+      $null = $args
+      $global:LASTEXITCODE = 0
+      return "login ok"
+    }
+
+    { Invoke-OrasLogin -Acr_Url "contoso.azurecr.io" -ClientID "client-id" -TenantID "tenant-id" } | Should -Not -Throw
+    Assert-MockCalled -CommandName 'Assert-RefreshToken' -Times 1 -ParameterFilter { $RefreshToken -eq 'refresh-token' }
+    $script:callCount | Should -Be 2
+  }
+
+  It "should fallback to ARM endpoint when ACR endpoint fails refresh token" {
+    Mock Assert-AnonymousAcrAccess -MockWith { 1 }
+    $script:exchangeCallCount = 0
+    $script:RetryCommandMock = {
+      param($Command, $Args, $Retries, $RetryDelaySeconds)
+      $requestUri = [string]$Args['Uri']
+      if ($requestUri -like "*metadata/identity/oauth2/token*") {
+        return [pscustomobject]@{ access_token = "some-token" }
+      }
+      if ($requestUri -like "*/oauth2/exchange") {
+        $script:exchangeCallCount++
+        if ($script:exchangeCallCount -eq 1) {
+          # ACR endpoint refresh token fails
+          throw "Exchange error for ACR endpoint"
+        }
+        # ARM endpoint succeeds
+        return [pscustomobject]@{ refresh_token = "refresh-token" }
+      }
+      throw "unexpected Retry-Command Uri: $requestUri"
+    }
+    Mock Assert-RefreshToken -MockWith { 0 }
+
+    $global:OrasPath = {
+      $null = $input
+      $null = $args
+      $global:LASTEXITCODE = 0
+      return "login ok"
+    }
+
+    { Invoke-OrasLogin -Acr_Url "contoso.azurecr.io" -ClientID "client-id" -TenantID "tenant-id" } | Should -Not -Throw
+    Assert-MockCalled -CommandName 'Assert-RefreshToken' -Times 1
+    $script:exchangeCallCount | Should -Be 2
+  }
+
+  It "should fail when both endpoints fail to get tokens" {
+    Mock Assert-AnonymousAcrAccess -MockWith { 1 }
+    $script:RetryCommandMock = {
+      param($Command, $Args, $Retries, $RetryDelaySeconds)
+      $requestUri = [string]$Args['Uri']
+      if ($requestUri -like "*metadata/identity/oauth2/token*") {
+        throw "IMDS error"
+      }
+      throw "unexpected Retry-Command Uri: $requestUri"
+    }
+
+    {
+      Invoke-OrasLogin -Acr_Url "contoso.azurecr.io" -ClientID "client-id" -TenantID "tenant-id"
+    } | Should -Throw "*Set-ExitCode:$($global:WINDOWS_CSE_ERROR_ORAS_PULL_UNAUTHORIZED):failed to obtain tokens with all endpoints*"
+  }
+
+  It "should fail when both endpoints return empty refresh token" {
+    Mock Assert-AnonymousAcrAccess -MockWith { 1 }
+    $script:RetryCommandMock = {
+      param($Command, $Args, $Retries, $RetryDelaySeconds)
+      $requestUri = [string]$Args['Uri']
+      if ($requestUri -like "*metadata/identity/oauth2/token*") {
+        return [pscustomobject]@{ access_token = "some-token" }
+      }
+      if ($requestUri -like "*/oauth2/exchange") {
+        return [pscustomobject]@{ refresh_token = $null }
+      }
+      throw "unexpected Retry-Command Uri: $requestUri"
+    }
+
+    {
+      Invoke-OrasLogin -Acr_Url "contoso.azurecr.io" -ClientID "client-id" -TenantID "tenant-id"
+    } | Should -Throw "*Set-ExitCode:$($global:WINDOWS_CSE_ERROR_ORAS_PULL_UNAUTHORIZED):failed to obtain tokens with all endpoints*"
+  }
+
   It "should fail after three unsuccessful oras login attempts" {
     Mock Assert-AnonymousAcrAccess -MockWith { 1 }
     Mock Invoke-RestMethod -MockWith {
